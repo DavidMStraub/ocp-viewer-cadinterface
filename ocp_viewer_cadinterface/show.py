@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
+from ocp_tessellate.ocp_utils.bbox import BoundingBox, bounding_box
 from ocp_tessellate.plugin import OcpObject, Placement, ShowProtocol, TessellationProtocol, register_show
 from ocp_tessellate.utils import Color
 
@@ -67,21 +68,29 @@ class _Item:
 
 def is_producer(obj: object) -> bool:
     """Whether `obj` implements ``__cad_interface__`` and is not an object that
-    ocp-tessellate draws itself."""
-    return (
-        callable(getattr(type(obj), "__cad_interface__", None)) and type(obj).__module__.partition(".")[0] not in NATIVE
+    ocp-tessellate draws itself, also through a subclass defined elsewhere."""
+    cls = type(obj)
+    return callable(getattr(cls, "__cad_interface__", None)) and not any(
+        base.__module__.partition(".")[0] in NATIVE for base in cls.__mro__
     )
 
 
-def _call(obj: object) -> Mapping[str, Any]:
-    result = obj.__cad_interface__(accept=list(ACCEPT))  # type: ignore[attr-defined]
+def _call(obj: object) -> Any:
+    return obj.__cad_interface__(accept=list(ACCEPT))  # type: ignore[attr-defined]
+
+
+def _checked(obj: object, result: Any, expected: str | None = None) -> Mapping[str, Any]:
+    """A ShapeDict or AssemblyDict of version 1, or with `expected` one of that type: the
+    top-level result and every entry of an assembly's ``shapes``."""
+    what = f"{type(obj).__name__}.__cad_interface__ returned"
+    if expected is not None:
+        what += " an assembly with"
     if not isinstance(result, Mapping):
-        raise TypeError(f"{type(obj).__name__}.__cad_interface__ returned a {type(result).__name__}, not a dict")
+        raise TypeError(f"{what} a {type(result).__name__}, not a dict")
     if result.get("version") != 1:
-        raise ValueError(
-            f"{type(obj).__name__}.__cad_interface__ returned version {result.get('version')!r}; "
-            "ocp-viewer-cadinterface reads version 1"
-        )
+        raise ValueError(f"{what} version {result.get('version')!r}; ocp-viewer-cadinterface reads version 1")
+    if expected is not None and result.get("type") != expected:
+        raise ValueError(f"{what} a {result.get('type')!r} among its shapes")
     return result
 
 
@@ -114,7 +123,7 @@ def to_item(obj: object) -> _Item:
     A shape is a node of its own; so is an assembly whose root has no name, the root
     with its placement. An assembly whose root has a name holds the root as its one
     child, so the name stays in the viewer's tree."""
-    result = _call(obj)
+    result = _checked(obj, _call(obj))
     kind = result.get("type")
     if kind == "shape":
         return _Item(None, read_shape(result))
@@ -122,7 +131,7 @@ def to_item(obj: object) -> _Item:
         raise ValueError(f"{type(obj).__name__}.__cad_interface__ returned unknown type {kind!r}")
 
     # shared geometry is read once, and stays one shape: the viewer meshes it once
-    shapes = [read_shape(entry) for entry in result["shapes"]]
+    shapes = [read_shape(_checked(obj, entry, "shape")) for entry in result["shapes"]]
 
     def node(n: Mapping[str, Any], inherited: tuple[float, float, float, float] | None) -> _Item:
         color = _color(n.get("color")) or inherited  # None inherits the parent's colour
@@ -157,6 +166,25 @@ def _children_of(item: _Item) -> list[tuple[str | None, object, Placement | None
     return children
 
 
+# The producer that `get_children` converted last, with the result. The pipeline asks
+# `get_children` first about an object, then `convert` and `get_location` (or only
+# `get_location`) about the same one; those reuse it, so a show calls the producer
+# once. Each show starts with `get_children`, which always calls the producer, so a
+# changed object is shown as it is now.
+_last: tuple[object, _Item] | None = None
+
+
+def _item_of(obj: object, *, fresh: bool = False) -> _Item:
+    global _last
+    if isinstance(obj, _Item):
+        return obj
+    if not fresh and _last is not None and _last[0] is obj:
+        return _last[1]
+    item = to_item(obj)
+    _last = (obj, item)
+    return item
+
+
 class CadInterfaceShow(ShowProtocol):
     def is_object(self, obj: object) -> bool:
         """An object that implements ``__cad_interface__``, unless build123d or CadQuery
@@ -165,15 +193,15 @@ class CadInterfaceShow(ShowProtocol):
         return isinstance(obj, _Item) or is_producer(obj)
 
     def get_children(self, obj: object) -> list[tuple[str | None, object, Placement | None]] | None:
-        return _children_of(obj if isinstance(obj, _Item) else to_item(obj))
+        return _children_of(_item_of(obj, fresh=True))
 
     def get_location(self, obj: object) -> Placement | None:
-        return (obj if isinstance(obj, _Item) else to_item(obj)).placement
+        return _item_of(obj).placement
 
     def convert(self, obj: object, name: str, color: Any, alpha: float | None, helper_scale: float) -> OcpObject:
         """A single shape as an OcpObject holding OCCT's shape. A colour passed to
         ``show`` wins over the producer's, and so does an alpha over its sRGBA alpha."""
-        item = obj if isinstance(obj, _Item) else to_item(obj)
+        item = _item_of(obj)
         kind, _, payload = classify(item.shape)
         assert kind not in ("mixed", "empty"), "get_children answers for those"
         if color is not None:
@@ -194,8 +222,9 @@ class CadInterfaceShow(ShowProtocol):
 
 
 class _OcctTessellation(TessellationProtocol):
-    """Never called: `convert` returns OCCT shapes, and ocp-tessellate tessellates those
-    with OCCT. `register_show` requires an implementation."""
+    """`convert` returns OCCT shapes, and ocp-tessellate tessellates those with OCCT, so
+    only `bounding_box` is called: for the extent of a scene, which sizes relative helpers,
+    ocp-tessellate asks about the plugin's objects before converting them."""
 
     def tessellate(self, *args: Any, **kwargs: Any) -> Any:
         raise NotImplementedError("OCCT tessellates the shapes of ocp-viewer-cadinterface")
@@ -206,8 +235,13 @@ class _OcctTessellation(TessellationProtocol):
     def convert_vertices(self, *args: Any, **kwargs: Any) -> Any:
         raise NotImplementedError("OCCT converts the vertices of ocp-viewer-cadinterface")
 
-    def bounding_box(self, *args: Any, **kwargs: Any) -> Any:
-        raise NotImplementedError("OCCT computes the bounding boxes of ocp-viewer-cadinterface")
+    def bounding_box(self, shape: object) -> BoundingBox:
+        """OCCT's box of the shape of a single drawable object, in its own frame: the
+        pipeline applies its placement."""
+        item = _item_of(shape)
+        if item.shape is None:
+            raise ValueError("a node without a shape has no bounding box of its own")
+        return bounding_box(item.shape)
 
 
 register_show(KERNEL, _OcctTessellation(), CadInterfaceShow(), api=1)

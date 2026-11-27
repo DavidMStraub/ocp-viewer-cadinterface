@@ -2,16 +2,34 @@
 
 import re
 
+import build123d as bd
 import numpy as np
 import pytest
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepGProp import BRepGProp
+from OCP.gp import gp_Trsf
 from OCP.GProp import GProp_GProps
+from OCP.TopLoc import TopLoc_Location
 from ocp_tessellate.cad_objects import OcpGroup, OcpObject
 from ocp_tessellate.convert import to_ocpgroup
 from ocp_tessellate.kernels import is_external_object
-from producers import RED, Assembly, Producer, Raw, box, compound, edge, first_face, shape_dict, step, vertex
+from ocp_tessellate.ocp_utils.bbox import nested_bounding_box
+from producers import (
+    RED,
+    Assembly,
+    Producer,
+    Raw,
+    box,
+    compound,
+    edge,
+    first_face,
+    rotation_z,
+    shape_dict,
+    step,
+    translation,
+    vertex,
+)
 
 from ocp_viewer_cadinterface import _read
 from ocp_viewer_cadinterface.show import KERNEL
@@ -209,6 +227,20 @@ def test_a_bad_result_raises(result, error, match):
         show(Raw(result), names=["bad"])
 
 
+@pytest.mark.parametrize(
+    ("entry", "match"),
+    [
+        ({"version": 2}, "version 2"),
+        ({"type": "assembly"}, "'assembly' among its shapes"),
+    ],
+)
+def test_a_bad_shape_in_an_assembly_raises(entry, match):
+    result = Assembly().__cad_interface__(accept=["brep_text"])
+    result["shapes"][0] = {**result["shapes"][0], **entry}
+    with pytest.raises(ValueError, match=match):
+        show(Raw(result), names=["bad"])
+
+
 def test_a_bad_location_raises():
     result = Assembly().__cad_interface__(accept=["brep_text"])
     result["root"]["location"] = [[2.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, 0], [0, 0, 0, 1.0]]
@@ -223,3 +255,51 @@ def test_what_the_producer_raises_reaches_the_caller():
 
 def test_the_kernel_tag():
     assert KERNEL == "cadinterface"
+
+
+def test_one_show_calls_the_producer_once():
+    producer = Producer(box(), "step")
+    show(producer, names=["p"])
+    assert producer.calls == 1
+    assembly = Assembly()
+    calls = []
+    original = type(assembly).__cad_interface__
+    assembly.__class__ = type(
+        "Counted", (Assembly,), {"__cad_interface__": lambda self, **kw: calls.append(1) or original(self, **kw)}
+    )
+    show(assembly, names=["asm"])
+    assert len(calls) == 1
+
+
+def test_each_show_sees_the_object_as_it_is_now():
+    producer = Producer(box(1, 2, 3), "ocp")
+    _, before = show(producer, names=["p"])
+    producer.shape = box(2, 2, 3)
+    _, after = show(producer, names=["p"])
+    assert producer.calls == 2
+    assert volume(before[0]["obj"]) == pytest.approx(6) and volume(after[0]["obj"]) == pytest.approx(12)
+
+
+def extent(*objs):
+    bb = nested_bounding_box(list(objs))
+    return (bb.xmin, bb.ymin, bb.zmin), (bb.xmax, bb.ymax, bb.zmax)
+
+
+def test_a_shape_counts_for_the_extent_of_the_scene():
+    low, high = extent(Producer(box(1, 2, 3), "brep_binary"))
+    assert low == pytest.approx((0, 0, 0), abs=1e-6) and high == pytest.approx((1, 2, 3), abs=1e-6)
+
+
+def placed(shape, matrix):
+    trsf = gp_Trsf()
+    trsf.SetValues(*[v for row in np.asarray(matrix)[:3] for v in row])
+    return shape.Moved(TopLoc_Location(trsf))
+
+
+def test_an_assembly_counts_for_the_extent_of_the_scene_where_its_parts_are():
+    root = np.array(translation(0, 0, 10))
+    as_occt = [placed(box(), root @ translation(5, 0, 0)), placed(box(), root @ np.array(rotation_z(90, x=-5)))]
+    # build123d wraps them, as the extent of a scene reads only wrapped OCCT shapes
+    ours, theirs = extent(Assembly()), extent(*[bd.Solid(shape) for shape in as_occt])
+    assert np.array(ours) == pytest.approx(np.array(theirs), abs=1e-6)
+    assert extent(Assembly())[1] == pytest.approx((6, 2, 13), abs=1e-6)

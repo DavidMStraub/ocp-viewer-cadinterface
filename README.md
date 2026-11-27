@@ -46,8 +46,8 @@ It needs ocp-tessellate 3.7 and, for the viewer, ocp-viewer-core 1.2 or later.
 Names, colours and alphas passed to `show` take precedence over the producer's, as the protocol
 asks consumers to do. An unnamed shape is named by its type, as an OCCT shape is.
 
-build123d and CadQuery objects are never taken by this plugin, even once they implement the
-protocol. The viewer draws them itself, with more information (joints, parents, materials).
+build123d and CadQuery objects, and objects of your own subclasses of their classes, are never
+taken by this plugin, even once they implement the protocol. The viewer draws them itself, with more information (joints, parents, materials).
 
 ## How it works
 
@@ -58,7 +58,7 @@ measures them as OCCT shapes. So the plugin has only the drawing half of a
 registered through the entry point group `ocp_viewer.kernels.show`, and no tessellation and no
 backend of its own.
 
-Each `show` calls `__cad_interface__` again, so a changed object is shown as it is now. What
+Each `show` calls `__cad_interface__` once per object, so a changed object is shown as it is now. What
 was read is cached by its content, so the same STEP data is parsed once (a STEP header's time
 stamp is ignored), and OCCT reuses its mesh.
 

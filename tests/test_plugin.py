@@ -81,6 +81,16 @@ def test_build123d_objects_are_not_claimed_once_they_implement_the_protocol(monk
     assert group.objects[0].kind == "solid"
 
 
+class CustomBox(bd.Box):
+    """A user's subclass, defined outside build123d."""
+
+
+def test_subclasses_of_build123d_classes_are_not_claimed(monkeypatch):
+    monkeypatch.setattr(bd.Shape, "__cad_interface__", lambda self, *, accept=None: None, raising=False)
+    assert CustomBox.__module__ == __name__
+    assert not is_external_object(CustomBox(1, 2, 3))
+
+
 def test_cadquery_objects_are_not_claimed(monkeypatch):
     cq = pytest.importorskip("cadquery")
     monkeypatch.setattr(cq.Shape, "__cad_interface__", lambda self, *, accept=None: None, raising=False)
