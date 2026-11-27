@@ -13,3 +13,6 @@ dist/
 *.stp
 *.brep
 *.msh
+
+# written by hatch-vcs from the git tag
+ocp_viewer_cadinterface/_version.py
