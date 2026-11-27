@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.benchmarks/
+.ipynb_checkpoints/
+
+# CAD files written while experimenting
+*.step
+*.stp
+*.brep
+*.msh

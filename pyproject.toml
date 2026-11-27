@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ocp-viewer-cadinterface"
+dynamic = ["version"]
+description = "Show any object that implements __cad_interface__ in the OCP viewers"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "David Straub" }]
+requires-python = ">=3.10"
+keywords = ["cad", "viewer", "ocp", "occt", "build123d", "cadquery", "cad-interface"]
+classifiers = [
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+]
+dependencies = [
+    # the plugin interface (ocp_tessellate.plugin) came with 3.7; capped, since the
+    # plugin uses a few of ocp-tessellate's helpers beside it
+    "ocp-tessellate>=3.7.0,<3.8.0",
+    "numpy",
+]
+
+[project.optional-dependencies]
+test = ["pytest", "ruff", "ocp-viewer-core>=1.2.0,<1.3.0", "ocp-vscode>=4.3", "build123d", "solidfunc>=0.1.0"]
+
+# keyed by the kernel tag; importing the module registers the drawing half. There is no
+# backend half: every shape reaches the measurement backend as an OCCT shape
+[project.entry-points."ocp_viewer.kernels.show"]
+cadinterface = "ocp_viewer_cadinterface.show"
+
+[project.urls]
+Homepage = "https://github.com/DavidMStraub/ocp-viewer-cadinterface"
+Protocol = "https://github.com/DavidMStraub/cad-interface"
+
+[tool.hatch.version]
+path = "ocp_viewer_cadinterface/_version.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["*.md"]
