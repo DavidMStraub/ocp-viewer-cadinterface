@@ -3,10 +3,30 @@ name: tests
 on:
   push:
   pull_request:
+  # the plugin changes rarely, its dependencies often: a weekly run against their latest
+  # releases catches a break before a user does
+  schedule:
+    - cron: "17 5 * * 1"  # Mondays, 05:17 UTC
+  workflow_dispatch:
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # the solidfunc kernel that builds the parts of the measurement tests; each
+        # reaches the plugin as STEP. "occt" needs Python 3.12 or later
+        include:
+          - kernel: solidcore
+            extra: ""
+          - kernel: springrep
+            extra: solidfunc-springrep
+          - kernel: occt
+            extra: solidfunc[occt]
+    name: test (${{ matrix.kernel }})
+    env:
+      SOLIDFUNC_KERNEL: ${{ matrix.kernel }}
     steps:
       - uses: actions/checkout@v4
 
@@ -18,10 +38,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgl1 libglu1-mesa libxrender1
 
       - name: Install
-        run: pip install -e ".[test]"
+        run: pip install -e ".[test]" ${{ matrix.extra && format('"{0}"', matrix.extra) || '' }}
 
       - name: Lint
+        if: matrix.kernel == 'solidcore'
         run: ruff check . && ruff format --check .
+
+      - name: Check the kernel
+        run: python -c "import solidfunc as sf; assert sf.current_kernel() == '${{ matrix.kernel }}', sf.current_kernel()"
 
       - name: Test
         run: pytest

@@ -5,16 +5,14 @@ import re
 import build123d as bd
 import numpy as np
 import pytest
-from OCP.Bnd import Bnd_Box
-from OCP.BRepBndLib import BRepBndLib
-from OCP.BRepGProp import BRepGProp
 from OCP.gp import gp_Trsf
-from OCP.GProp import GProp_GProps
 from OCP.TopLoc import TopLoc_Location
+from ocp_tessellate._kernel import binding_of
 from ocp_tessellate.cad_objects import OcpGroup, OcpObject
 from ocp_tessellate.convert import to_ocpgroup
 from ocp_tessellate.kernels import is_external_object
 from ocp_tessellate.ocp_utils.bbox import nested_bounding_box
+from ocp_tessellate.ocp_utils.bindings import to_nanocct, to_ocp
 from producers import (
     RED,
     Assembly,
@@ -53,17 +51,28 @@ def leaves(group, at=None):
             yield f"{group.name}/{child.name}", world, child
 
 
+# The plugin reads with the binding ocp-tessellate runs on, nanocct where it is installed
+# (build123d brings it), else OCP; "ocp" shapes stay OCP. These helpers take either.
+
+
 def volume(shape):
-    props = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape, props)
+    k = binding_of(shape)
+    props = k.GProp.GProp_GProps()
+    k.BRepGProp.BRepGProp.VolumeProperties_s(shape, props)
     return props.Mass()
 
 
-def centre(shape):
-    bb = Bnd_Box()
-    BRepBndLib.Add_s(shape, bb)
+def corners(shape):
+    k = binding_of(shape)
+    bb = k.Bnd.Bnd_Box()
+    k.BRepBndLib.BRepBndLib.Add_s(shape, bb)
     lo, hi = bb.CornerMin(), bb.CornerMax()
-    return np.array([(lo.X() + hi.X()) / 2, (lo.Y() + hi.Y()) / 2, (lo.Z() + hi.Z()) / 2])
+    return np.array([lo.X(), lo.Y(), lo.Z()]), np.array([hi.X(), hi.Y(), hi.Z()])
+
+
+def centre(shape):
+    lo, hi = corners(shape)
+    return (lo + hi) / 2
 
 
 def world_centre(placement, instance):
@@ -299,7 +308,9 @@ def placed(shape, matrix):
 def test_an_assembly_counts_for_the_extent_of_the_scene_where_its_parts_are():
     root = np.array(translation(0, 0, 10))
     as_occt = [placed(box(), root @ translation(5, 0, 0)), placed(box(), root @ np.array(rotation_z(90, x=-5)))]
-    # build123d wraps them, as the extent of a scene reads only wrapped OCCT shapes
-    ours, theirs = extent(Assembly()), extent(*[bd.Solid(shape) for shape in as_occt])
+    # build123d wraps them, as the extent of a scene reads only wrapped OCCT shapes;
+    # build123d 0.15 and later are on nanocct
+    to_build123d = to_nanocct if binding_of(bd.Vertex().wrapped).__name__ == "nanocct" else to_ocp
+    ours, theirs = extent(Assembly()), extent(*[bd.Solid(to_build123d(shape)) for shape in as_occt])
     assert np.array(ours) == pytest.approx(np.array(theirs), abs=1e-6)
     assert extent(Assembly())[1] == pytest.approx((6, 2, 13), abs=1e-6)
