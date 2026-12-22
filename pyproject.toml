@@ -23,7 +23,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest", "ruff", "ocp-viewer-core>=1.2.0,<1.4.0", "ocp-vscode>=4.3", "build123d", "solidfunc>=0.1.0"]
+test = [
+    "pytest",
+    "ruff",
+    "ocp-viewer-core>=1.2.0,<1.4.0",
+    "ocp-vscode>=4.3",
+    "build123d",
+    "solidfunc>=0.1.0",
+    # the hand-written producers build their shapes with OCP, which the "ocp" format
+    # needs; build123d no longer brings it since it moved to nanocct (0.15)
+    "cadquery-ocp-novtk",
+]
 
 # keyed by the kernel tag; importing the module registers the drawing half. There is no
 # backend half: every shape reaches the measurement backend as an OCCT shape
